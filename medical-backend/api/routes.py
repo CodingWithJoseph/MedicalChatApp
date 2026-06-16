@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from core.retrieve import (
     dense_retrieve,
@@ -48,9 +48,15 @@ def get_retrieval_results(question, approach, request):
 
 @router.post('/chat')
 async def chat(body: ChatRequest, request: Request):
-    retrieval_results = get_retrieval_results(
-        body.question, body.approach, request
-    )
+    try:
+        retrieval_results = get_retrieval_results(
+            body.question, body.approach, request
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail='The retrieval service could not complete the request. Please try again later.'
+        ) from exc
 
     contexts = retrieval_results[:3]
 
