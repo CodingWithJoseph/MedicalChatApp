@@ -50,7 +50,7 @@ export const useConversation = () => {
         setError(null)
 
         try {
-            const res = await fetch(`https://medicalchatapp-production.up.railway.app/chat`, {
+            const res = await fetch(`https://backend-production-d545.up.railway.app/chat`, {
                 method: "POST",
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
