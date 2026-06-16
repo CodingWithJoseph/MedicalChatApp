@@ -15,16 +15,33 @@ export interface RagMetadata {
     ground_truth_rank: number | null
 }
 
+export interface StreamError {
+    type: "error"
+    code: string
+    message: string
+    status_code?: number | null
+}
+
 export interface Message {
     role: "user" | "assistant"
     content: string
     metadata?: RagMetadata
+    error?: boolean
 }
 
 export const useConversation = () => {
     const [messages, setMessages] = useState<Message[]>([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
+
+    const updateLastAssistant = (updater: (message: Message) => Message) => {
+        setMessages(prev => {
+            const updated = [...prev]
+            const lastIndex = updated.length - 1
+            updated[lastIndex] = updater(updated[lastIndex])
+            return updated
+        })
+    }
 
     const sendMessage = async (content: string, approach: string = 'hierarchical') => {
         const userMessage: Message = {role: "user", content}
@@ -42,45 +59,94 @@ export const useConversation = () => {
                 })
             })
 
-            const reader = res.body!.getReader()
+            if (!res.ok) {
+                let message = "The server could not complete the request. Please try again later."
+                try {
+                    const payload = await res.json()
+                    message = payload.message || payload.detail || message
+                } catch {}
+                updateLastAssistant(last => ({...last, content: message, error: true}))
+                setError(message)
+                return
+            }
+
+            if (!res.body) {
+                const message = "The server returned an empty response. Please try again later."
+                updateLastAssistant(last => ({...last, content: message, error: true}))
+                setError(message)
+                return
+            }
+
+            const reader = res.body.getReader()
             const decoder = new TextDecoder()
 
             let buffer = ""
+            let receivedContent = false
+            let receivedError = false
+
+            const handleStreamError = (streamError: StreamError) => {
+                receivedError = true
+                updateLastAssistant(last => ({
+                    ...last,
+                    content: streamError.message,
+                    error: true,
+                }))
+                setError(streamError.message)
+            }
+
+            const appendContent = (text: string) => {
+                if (!text) return
+                receivedContent = true
+                updateLastAssistant(last => ({...last, content: last.content + text}))
+            }
+
+            const attachMetadata = (metadata: RagMetadata) => {
+                updateLastAssistant(last => ({...last, metadata}))
+            }
+
+            const handleLine = (line: string) => {
+                const jsonStart = line.search(/\{"type":\s*"(rag_metadata|error)"/)
+
+                if (jsonStart !== -1) {
+                    appendContent(line.slice(0, jsonStart))
+
+                    try {
+                        const parsed = JSON.parse(line.slice(jsonStart))
+                        if (parsed.type === "rag_metadata") {
+                            attachMetadata(parsed)
+                            return
+                        }
+                        if (parsed.type === "error") {
+                            handleStreamError(parsed)
+                            return
+                        }
+                    } catch {}
+                }
+
+                try {
+                    const parsed = JSON.parse(line)
+                    if (parsed.type === "rag_metadata") {
+                        attachMetadata(parsed)
+                        return
+                    }
+                    if (parsed.type === "error") {
+                        handleStreamError(parsed)
+                        return
+                    }
+                } catch {}
+
+                appendContent(line)
+            }
 
             while (true) {
                 const {done, value} = await reader.read()
                 if (done) {
                     if (buffer.trim()) {
-                        const jsonStart = buffer.indexOf('{"type": "rag_metadata"')
-                        if (jsonStart !== -1) {
-                            const prefix = buffer.slice(0, jsonStart)
-                            const jsonStr = buffer.slice(jsonStart)
-                            if (prefix.trim()) {
-                                setMessages(prev => {
-                                    const updated = [...prev]
-                                    const last = updated[updated.length - 1]
-                                    updated[updated.length - 1] = {...last, content: last.content + prefix}
-                                    return updated
-                                })
-                            }
-                            try {
-                                const parsed = JSON.parse(jsonStr)
-                                if (parsed.type === 'rag_metadata') {
-                                    setMessages(prev => {
-                                        const updated = [...prev]
-                                        updated[updated.length - 1].metadata = parsed
-                                        return updated
-                                    })
-                                }
-                            } catch {}
-                        } else {
-                            setMessages(prev => {
-                                const updated = [...prev]
-                                const last = updated[updated.length - 1]
-                                updated[updated.length - 1] = {...last, content: last.content + buffer}
-                                return updated
-                            })
-                        }
+                        handleLine(buffer)
+                    } else if (!receivedContent && !receivedError) {
+                        const message = "The AI service did not return a response. Please try again later."
+                        updateLastAssistant(last => ({...last, content: message, error: true}))
+                        setError(message)
                     }
                     break
                 }
@@ -91,52 +157,13 @@ export const useConversation = () => {
                 if (newlineIdx !== -1) {
                     const line = buffer.slice(0, newlineIdx)
                     buffer = buffer.slice(newlineIdx + 1)
-
-                    try {
-                        const jsonStart = line.indexOf('{"type": "rag_metadata"')
-                        if (jsonStart !== -1) {
-                            const prefix = line.slice(0, jsonStart)
-                            const jsonStr = line.slice(jsonStart)
-                            if (prefix.trim()) {
-                                setMessages(prev => {
-                                    const updated = [...prev]
-                                    const last = updated[updated.length - 1]
-                                    updated[updated.length - 1] = {...last, content: last.content + prefix}
-                                    return updated
-                                })
-                            }
-                            const parsed = JSON.parse(jsonStr)
-                            if (parsed.type === 'rag_metadata') {
-                                setMessages(prev => {
-                                    const updated = [...prev]
-                                    updated[updated.length - 1].metadata = parsed
-                                    return updated
-                                })
-                            }
-                            continue
-                        } else {
-                            const parsed = JSON.parse(line)
-                            if (parsed.type === 'rag_metadata') {
-                                setMessages(prev => {
-                                    const updated = [...prev]
-                                    updated[updated.length - 1].metadata = parsed
-                                    return updated
-                                })
-                                continue
-                            }
-                        }
-                    } catch {}
-
-                    setMessages(prev => {
-                        const updated = [...prev]
-                        const last = updated[updated.length - 1]
-                        updated[updated.length - 1] = {...last, content: last.content + line}
-                        return updated
-                    })
+                    handleLine(line)
                 }
             }
         } catch {
-            setError("Failed to reach the server.")
+            const message = "Failed to reach the server."
+            updateLastAssistant(last => ({...last, content: message, error: true}))
+            setError(message)
         } finally {
             setLoading(false)
         }

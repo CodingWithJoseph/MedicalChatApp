@@ -211,7 +211,7 @@ const Chat = () => {
                     {showInfo && (
                         <div className="absolute top-10 right-3 sm:right-4 w-80 max-w-[calc(100vw-1.5rem)] bg-[#1a1a18] border border-gray-700 rounded-lg p-3 z-10 shadow-xl">
                             <p className="text-xs uppercase tracking-widest text-gray-300 mb-2 font-medium">
-                                Benchmarks: Qwen3.5-397B-A17B
+                                Benchmarks: MiniMax-M3
                             </p>
                             <BenchmarkTable />
                             <p className="text-xs text-gray-400 mt-2">
@@ -241,7 +241,7 @@ const Chat = () => {
                                 </p>
                             </div>
                             <div className="hidden sm:block">
-                                <p className="text-xs uppercase tracking-widest text-gray-400 mb-2 font-medium">Benchmarks: Qwen3.5-397B-A17B</p>
+                                <p className="text-xs uppercase tracking-widest text-gray-400 mb-2 font-medium">Benchmarks: MiniMax-M3</p>
                                 <BenchmarkTable />
                                 <p className="text-xs text-gray-400 mt-1.5">Evaluated on 1000-question held-out split.</p>
                             </div>
@@ -254,7 +254,11 @@ const Chat = () => {
                         {messages.map((message, index) => (
                             <div key={index} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
                                 <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                                    message.role === "user" ? "bg-black text-white" : "text-gray-100"
+                                    message.role === "user"
+                                        ? "bg-black text-white"
+                                        : message.error
+                                            ? "bg-[#2a1200] text-[#ffb199] border border-[#5d2a10]"
+                                            : "text-gray-100"
                                 }`}>
                                     {message.content}
                                     {message.metadata && (
@@ -272,7 +276,7 @@ const Chat = () => {
                             </div>
                         )}
 
-                        {error && <p className="text-center text-red-400 text-sm">{error}</p>}
+                        {error && !messages.some(message => message.error) && <p className="text-center text-red-400 text-sm">{error}</p>}
                         <div ref={bottomRef} />
                     </div>
                 </div>
